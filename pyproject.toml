@@ -1,0 +1,31 @@
+[project]
+name = "chirp"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "BJ008Creative", email = "baishalinx@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.4",
+    "groq>=1.7.0",
+    "jiwer>=4.0.0",
+    "keyboard>=0.13.5",
+    "librosa>=1.0.1",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pyaudiowpatch>=0.2.12.9",
+    "pyperclip>=1.11.0",
+    "python-dotenv>=1.2.4",
+    "scipy>=1.18.1",
+    "sounddevice>=0.5.6",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+chirp = "chirp:main"
+
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14.0"]
+build-backend = "uv_build"
