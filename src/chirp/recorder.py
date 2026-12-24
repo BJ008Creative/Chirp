@@ -12,12 +12,17 @@ class AudioRecorder:
         self.chunks = []
         self.stream = None
         self.is_recording = False
+        self.listener = None
 
     def callback(self, indata, frames, time, status):
         if status:
             print(status)
 
-        self.chunks.append(indata.copy())
+        chunk = indata.copy()
+        self.chunks.append(chunk)
+        listener = self.listener
+        if listener is not None:
+            listener.feed(chunk)
 
     def start(self):
         if self.is_recording:

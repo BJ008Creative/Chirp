@@ -3,6 +3,7 @@ from threading import Lock, Thread
 from chirp.recorder import AudioRecorder
 from chirp.system_audio import SystemAudioRecorder
 from chirp.main import pipeline
+from chirp.keyword import KeywordListener
 
 
 class ChirpController:
@@ -19,8 +20,10 @@ class ChirpController:
         self.error = None
 
         self.lock = Lock()
+        self.keyword = ""
+        self.keyword_warning = False
 
-    def start(self, source="microphone", mode="dictation"):
+    def start(self, source="microphone", mode="dictation", keyword=""):
 
         with self.lock:
 
@@ -43,12 +46,41 @@ class ChirpController:
             self.result = None
             self.error = None
 
-            recorder.start()
+            self.keyword = keyword if mode == "recording" else ""
+            self.keyword_warning = False
+            if self.keyword:
+                try:
+                    self.microphone.listener = KeywordListener(self.keyword, self._heard)
+                except Exception:
+                    # Recording must still be usable if a worker cannot start.
+                    self.keyword_warning = True
+            try:
+                recorder.start()
+            except Exception:
+                self._detach()
+                raise
 
             self.active_recorder = recorder
             self.source = source
             self.mode = mode
             self.state = "recording"
+
+    def _detach(self):
+        listener = self.microphone.listener
+        self.microphone.listener = None
+        if listener:
+            listener.close()
+
+    def _heard(self, listener, matched):
+        with self.lock:
+            # Identity also rejects delayed callbacks from an earlier session.
+            if self.state != "recording" or self.microphone.listener is not listener:
+                return
+            if not matched:
+                self.keyword_warning = True
+                self._detach()
+                return
+            self._stop_locked()
 
     def stop(self):
 
@@ -57,28 +89,32 @@ class ChirpController:
             if self.state != "recording":
                 raise RuntimeError("No active recording.")
 
-            try:
-                audio = self.active_recorder.stop()
+            self._stop_locked()
 
-                if audio is None:
-                    self.state = "idle"
-                    return
+    def _stop_locked(self):
+        self._detach()
+        try:
+            audio = self.active_recorder.stop()
 
-                self.state = "processing"
-
-                worker = Thread(
-                    target=self.process,
-                    args=(audio, self.source, self.mode)
-                )
-
-                worker.start()
-
-            except Exception as error:
-                self.error = str(error)
+            if audio is None:
                 self.state = "idle"
-                raise
+                return
 
-    def process(self, audio, source, mode):
+            self.state = "processing"
+
+            worker = Thread(
+                target=self.process,
+                args=(audio, self.source, self.mode, self.keyword)
+            )
+
+            worker.start()
+
+        except Exception as error:
+            self.error = str(error)
+            self.state = "idle"
+            raise
+
+    def process(self, audio, source, mode, keyword=""):
 
         result = None
         error = None
@@ -89,7 +125,8 @@ class ChirpController:
             result = pipeline(
                 audio_path,
                 source=source,
-                mode=mode
+                mode=mode,
+                keyword=keyword
             )
 
         except Exception as exc:
@@ -108,6 +145,8 @@ class ChirpController:
                 "state": self.state,
                 "source": self.source,
                 "mode": self.mode,
+                "keyword": self.keyword,
+                "keyword_warning": self.keyword_warning,
                 "result": self.result,
                 "error": self.error
             }

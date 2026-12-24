@@ -1,0 +1,73 @@
+{
+  "productName": "Chirp",
+  "identifier": "local.chirp.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Chirp",
+        "width": 886,
+        "height": 498,
+        "minWidth": 360,
+        "minHeight": 480
+      },
+      {
+        "label": "indicator",
+        "url": "index.html?indicator",
+        "width": 270,
+        "height": 52,
+        "x": 24,
+        "y": 24,
+        "focus": false,
+        "focusable": false,
+        "visible": false,
+        "alwaysOnTop": true,
+        "decorations": false,
+        "resizable": false,
+        "skipTaskbar": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; media-src http://127.0.0.1:8765; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'",
+      "capabilities": [
+        {
+          "identifier": "desktop",
+          "windows": [
+            "main",
+            "indicator"
+          ],
+          "permissions": [
+            "core:default",
+            "global-shortcut:allow-register",
+            "global-shortcut:allow-unregister-all"
+          ]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "resources": [
+      "resources/backend/"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  }
+}

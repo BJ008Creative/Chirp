@@ -2,7 +2,7 @@ from pathlib import Path
 from chirp.recorder import AudioRecorder
 from chirp.transcribe import transcribe_audio
 from chirp.refine import refine_text
-from chirp.storage import save_transcript
+from chirp.storage import save_transcript, save_recording
 from chirp.long_transcription import (
     transcribe_long_audio,
     format_segments
@@ -13,11 +13,14 @@ import pyperclip
 def pipeline(
     audio_path,
     source="microphone",
-    mode="dictation"
+    mode="dictation",
+    keyword=""
 ):
     audio_path = Path(audio_path)
 
     try:
+        if mode == "recording":
+            return save_recording(audio_path, source, keyword)
         if mode == "transcription":
 
             result = transcribe_long_audio(audio_path)

@@ -1,11 +1,40 @@
-# Python-generated files
+# Python environments, caches and builds
+.venv/
+venv/
 __pycache__/
-*.py[oc]
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
 build/
 dist/
 wheels/
-*.egg-info
 
-# Virtual environments
-.venv
+# Local credentials and private data
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.log
+*.wav
+*.sqlite*
+*.db
+*.db-*
+Chirp Vault/
+
+# Downloaded speech models and generated benchmark results
+sherpa-onnx-kws-*/
+sherpa-onnx-kws-*.tar.bz2
+*.onnx
+/benchmark.png
+/chirp-kws-benchmark/
+
+# PyInstaller output copied into the Tauri bundle
+/apps/desktop/src-tauri/resources/backend/
+
+# Operating system metadata
+.DS_Store
+Thumbs.db

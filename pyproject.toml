@@ -26,6 +26,18 @@ dependencies = [
 [project.scripts]
 chirp = "chirp:main"
 
+[project.optional-dependencies]
+kws = [
+    "psutil>=7.2.2",
+    "sentencepiece>=0.2.3",
+    "sherpa-onnx>=2.0.4",
+]
+
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.22.3",
+]

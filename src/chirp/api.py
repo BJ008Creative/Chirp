@@ -1,10 +1,16 @@
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse
 from typing import Literal
 
 from chirp.controller import ChirpController
+from chirp.playback import playback_response
 from chirp.storage import (
+    delete_recording,
+    delete_transcript,
+    edit_transcript,
     get_transcripts,
+    get_recordings, recording_path, rename_title,
     search_transcripts
 )
 
@@ -20,8 +26,9 @@ class RecordingRequest(BaseModel):
     ] = "microphone"
 
     mode: Literal[
-        "dictation", "transcription"
+        "dictation", "transcription", "recording"
     ] = "dictation"
+    keyword: str = Field(default="", max_length=80)
 
 
 @app.get("/health")
@@ -37,10 +44,15 @@ def status():
 @app.post("/recording/start")
 def start_recording(request: RecordingRequest):
 
+    if request.mode == "recording" and request.source != "microphone":
+        raise HTTPException(422, "Saved recordings use the microphone")
+    if request.keyword and request.mode != "recording":
+        raise HTTPException(422, "Stop phrases only apply to saved recordings")
     try:
         controller.start(
             source=request.source,
-            mode=request.mode
+            mode=request.mode,
+            keyword=" ".join(request.keyword.split())
         )
 
         return {"status": "recording"}
@@ -74,3 +86,79 @@ def transcripts():
 @app.get("/transcripts/search")
 def search(q: str):
     return search_transcripts(q)
+
+
+class TranscriptId(BaseModel):
+    id: str = Field(pattern="^[0-9a-f]{32}$")
+
+
+class EditRequest(TranscriptId):
+    refined_text: str = Field(min_length=1)
+
+
+@app.post("/transcripts/edit")
+def edit_note(request: EditRequest):
+    try:
+        return edit_transcript(request.id, request.refined_text)
+    except KeyError:
+        raise HTTPException(404, "Transcript not found")
+    except ValueError as error:
+        raise HTTPException(422, str(error))
+    except OSError:
+        raise HTTPException(409, "Cannot update the transcript file")
+
+
+@app.post("/transcripts/delete")
+def remove_transcript(request: TranscriptId):
+    try:
+        delete_transcript(request.id)
+    except KeyError:
+        raise HTTPException(404, "Transcript not found")
+    except OSError:
+        raise HTTPException(409, "Cannot remove the transcript file")
+    return {"id": request.id}
+
+
+class RenameRequest(TranscriptId):
+    title: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/titles/rename")
+def rename(request: RenameRequest):
+    try:
+        return rename_title(request.id, request.title)
+    except KeyError:
+        raise HTTPException(404, "Note or recording not found")
+    except ValueError as error:
+        raise HTTPException(422, str(error))
+    except OSError:
+        raise HTTPException(409, "Cannot update the vault file")
+
+
+@app.get("/recordings")
+def recordings():
+    return get_recordings()
+
+
+@app.post("/recordings/delete")
+def remove_recording(request: TranscriptId):
+    try:
+        delete_recording(request.id)
+    except KeyError:
+        raise HTTPException(404, "Recording not found")
+    except OSError:
+        raise HTTPException(409, "Cannot remove the recording file")
+    return {"id": request.id}
+
+
+@app.get("/recordings/{uid}/audio")
+def audio(uid: str, boost: bool = False):
+    try:
+        path = recording_path(uid)
+    except ValueError:
+        raise HTTPException(404, "Recording not found")
+    if not path.is_file() or path.is_symlink():
+        raise HTTPException(404, "Recording not found")
+    if boost:
+        return playback_response(path)
+    return FileResponse(path, media_type="audio/wav")

@@ -1,0 +1,65 @@
+# Chirp offline stop phrases
+
+The existing three-dot menu sets the optional English stop phrase for **Start and save recording**. Leave it blank for manual stop. Keyword spotting uses the same 16 kHz mono float32 blocks as the WAV recorder. It runs on the CPU and makes no network requests during detection.
+
+## Install on Windows
+
+Run from the repository root in PowerShell. The first two commands need internet access on a fresh installation.
+
+```powershell
+uv sync --extra kws
+uv run --extra kws python scripts/install_kws.py
+uv run --extra kws uvicorn chirp.api:app --host 127.0.0.1 --port 8765
+```
+
+Keep the extra enabled when running uv so that it retains the optional packages. If another process has the editable Chirp package locked, stop that process first. You can also use `uv sync --extra kws --inexact --no-install-project` in an existing editable installation.
+
+[The official model archive](https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2) contains the [English Zipformer GigaSpeech 3.3M model](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html), SentencePiece tokenizer and sample audio. The installer checks a pinned SHA-256 before extraction. The default directory is `%LOCALAPPDATA%\Chirp\models\sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`. Other platforms default to ~/.cache/Chirp/models under the same model name. For offline installation, copy the extracted directory from another machine and set CHIRP_KWS_MODEL to its absolute path.
+
+## Configuration
+
+Set environment variables before starting the backend. For example, `$env:CHIRP_KWS_ENGINE = "windows"` forces the original recognizer.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| CHIRP_KWS_ENGINE | auto | Try sherpa, then Windows System.Speech. Use sherpa or windows to require one engine. |
+| CHIRP_KWS_MODEL | directory above | Directory containing tokens.txt, bpe.model and the encoder, decoder and joiner |
+| CHIRP_KWS_THRESHOLD | 0.25 | Confidence threshold, 0 to 1. Increasing it can reduce false stops and increase misses. |
+| CHIRP_KWS_SCORE | 1.0 | Positive keyword boost. A larger value makes the detector more eager. |
+| CHIRP_KWS_BLANKS | 1 | Nonnegative trailing blank count. More blanks can delay detection. |
+| CHIRP_SPEECH_CONFIDENCE | 0.52 | Minimum System.Speech confidence, 0 to 1 |
+
+The first phrase loads INT8, with FP32 as a backup. A cached spotter and tokenizer serve subsequent sessions. Each session has its own stream and uppercase English BPE tokens. Try distinct multiword phrases, spell out numbers and avoid symbols. A match can occur without waiting for a full sentence. Windows fallback needs Windows PowerShell and a compatible installed speech language. If both fail or the queue fills, the status warning tells you to stop manually. Switching after a runtime error may miss speech that has already been consumed.
+
+## Test and benchmark
+
+```powershell
+uv run --extra kws python -m unittest discover -s tests -v
+uv run --extra kws python scripts/benchmark_kws.py --output "$env:LOCALAPPDATA\Chirp\benchmark"
+```
+
+The real-model test skips when the sample bundle is missing. The default comparison needs Windows speech synthesis and recognition. It first writes eight synthetic WAVs, then replays those files and two supplied human recordings with matching and unrelated keywords. No microphone is opened. Each engine runs in a fresh Python process, with a new listener per trial. Audio arrives in 20 ms blocks until detection or three seconds of trailing silence. The first trial includes cold startup. The benchmark disables cross-engine fallback so failures cannot be counted as another engine's detections.
+
+To use your own audio, pass `--manifest path/to/cases.json`. Each WAV must be 16 kHz mono PCM16. Relative paths resolve against the manifest directory.
+
+```json
+[
+  {"wav":"positive.wav","keyword":"stop recording","positive":true,"start_s":1.1,"end_s":2.0},
+  {"wav":"negative.wav","keyword":"stop recording","positive":false}
+]
+```
+
+Use one target per positive trial. Optional start_s identifies premature stops. Optional end_s is the spoken phrase end in seconds. Latency is the callback time minus end_s. For synthesized positives, the last sample above 0.003 amplitude estimates the end. Human samples lack precise timings and only contribute to detection counts. Each negative trial can produce at most one false activation. Results are per trial, not false activations per hour.
+
+Reports are saved as sherpa.json and windows.json. CPU is sampled process-tree CPU time divided by wall time (100% = one core). Peak memory sums resident working sets across the engine process and its children at 50 ms intervals. Shared pages can be counted twice and short peaks can be missed. Both metrics include Python, library startup and replay overhead. Neither includes the separate monitoring process.
+
+## Local validation
+
+One Windows run with sherpa-onnx 2.0.4, the English INT8 files, default thresholds, eight synthesized clips and two human clips tested twice produced the following observations.
+
+| Engine | Median latency (4 timed positives) | First timed hit | CPU | Peak RSS | Misses | False activations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sherpa-onnx | 439 ms | 2,865 ms | 12.37% | 98.1 MiB | 0/6 | 0/6 |
+| System.Speech | 619 ms | 638 ms | 26.31% | 209.7 MiB | 0/6 | 0/6 |
+
+The first timed hit includes startup. The following three sherpa hits took 392–461 ms. These small-sample results do not predict live microphone accuracy, accent coverage, performance in noise or long-duration false activation rates.
