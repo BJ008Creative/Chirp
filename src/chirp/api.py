@@ -1,21 +1,26 @@
+import os
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse
 from typing import Literal
 
 from chirp.controller import ChirpController
+from chirp.refine import generate_text
 from chirp.playback import playback_response
 from chirp.storage import (
     delete_recording,
     delete_transcript,
     edit_transcript,
+    save_version,
     get_transcripts,
     get_recordings, recording_path, rename_title,
     search_transcripts
 )
 
 
+from .ai_api import router
 app = FastAPI(title="Chirp Local API")
+app.include_router(router)
 
 controller = ChirpController()
 
@@ -33,7 +38,7 @@ class RecordingRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "running"}
+    return {"status": "running", "pid": os.getpid()}
 
 
 @app.get("/status")
@@ -90,6 +95,31 @@ def search(q: str):
 
 class TranscriptId(BaseModel):
     id: str = Field(pattern="^[0-9a-f]{32}$")
+
+
+class VersionRequest(TranscriptId):
+    kind: Literal["refined", "magic"]
+    content: str = Field(min_length=1, max_length=500000)
+
+
+@app.post("/transcripts/generate")
+def generate_note(request: VersionRequest):
+    if not request.content.strip():
+        raise HTTPException(422, "Empty transcript")
+    try:
+        return {"content": generate_text(request.content, request.kind)}
+    except Exception:
+        raise HTTPException(502, "Generation failed") from None
+
+
+@app.post("/transcripts/version")
+def save_note_version(request: VersionRequest):
+    if not request.content.strip():
+        raise HTTPException(422, "Empty note")
+    try:
+        return save_version(request.id, request.kind, request.content)
+    except KeyError:
+        raise HTTPException(404, "Transcript not found")
 
 
 class EditRequest(TranscriptId):

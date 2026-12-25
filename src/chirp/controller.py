@@ -1,3 +1,4 @@
+from .ai import Job, current, Problem
 from threading import Lock, Thread
 
 from chirp.recorder import AudioRecorder
@@ -20,6 +21,9 @@ class ChirpController:
         self.error = None
 
         self.lock = Lock()
+        self.closing = False
+        self.job = None
+        self.failed = None
         self.keyword = ""
         self.keyword_warning = False
 
@@ -27,7 +31,7 @@ class ChirpController:
 
         with self.lock:
 
-            if self.state != "idle":
+            if self.closing or self.state != "idle":
                 raise RuntimeError("Chirp is busy.")
 
             if source == "microphone":
@@ -44,6 +48,7 @@ class ChirpController:
                 raise ValueError("Invalid audio source.")
 
             self.result = None
+            self.job = None
             self.error = None
 
             self.keyword = keyword if mode == "recording" else ""
@@ -56,9 +61,10 @@ class ChirpController:
                     self.keyword_warning = True
             try:
                 recorder.start()
-            except Exception:
+            except Exception as exc:
                 self._detach()
-                raise
+                self.error = str(exc)
+                raise RuntimeError(self.error) from exc
 
             self.active_recorder = recorder
             self.source = source
@@ -97,9 +103,16 @@ class ChirpController:
             audio = self.active_recorder.stop()
 
             if audio is None:
+                self.error = "No audio received. Start playback before recording." if self.source == "system_audio" else "No microphone audio received."
                 self.state = "idle"
                 return
 
+            try:
+                self.job = None if self.mode=="recording" else Job()
+            except Problem:
+                # Keep invalid preferences fail-closed. Retain audio for retry.
+                self.failed = (self.microphone.save(audio),self.source,self.mode)
+                raise
             self.state = "processing"
 
             worker = Thread(
@@ -114,13 +127,43 @@ class ChirpController:
             self.state = "idle"
             raise
 
-    def process(self, audio, source, mode, keyword=""):
+    def transcribe_file(self, staged, source):
+        with self.lock:
+            if self.closing or self.state!="idle":
+                raise Problem("Chirp is busy.")
+            self.job = Job()
+            self.job.stage = "Preparing audio..."
+            self.result = self.error = None
+            self.source, self.mode = source, "transcription"
+            self.state = "processing"
+            try:
+                Thread(target=self.process,args=(None,source,self.mode,"",None,staged)).start()
+            except Exception:
+                self.state = "idle"
+                raise
+
+    def retry(self):
+        with self.lock:
+            if self.state!="idle" or not self.failed or self.closing:
+                raise Problem("No failed audio to retry.")
+            path, self.source, self.mode = self.failed
+            self.job = Job()
+            self.state = "processing"
+            Thread(target=self.process,args=(None,self.source,self.mode,"",path)).start()
+
+    def process(self, audio, source, mode, keyword="", path=None, staged=None):
 
         result = None
         error = None
 
+        token = current.set(self.job)
+        audio_path = None
         try:
-            audio_path = self.microphone.save(audio)
+            if staged is not None:
+                from .audio_import import normalized
+                audio_path = normalized(staged,self.job)
+            else:
+                audio_path = path or self.microphone.save(audio)
 
             result = pipeline(
                 audio_path,
@@ -129,10 +172,26 @@ class ChirpController:
                 keyword=keyword
             )
 
+            if staged is not None and not result:
+                error = "No speech detected in this recording."
+            if path:
+                self.failed = None
         except Exception as exc:
-            error = str(exc)
-
+            error = str(exc) if isinstance(exc,Problem) else "Processing failed. Check AI Models and retry."
+            if audio_path and staged is None and mode!="recording":
+                self.failed = (audio_path,source,mode)
         finally:
+            if staged is not None:
+                try:
+                    if audio_path:
+                        audio_path.unlink(missing_ok=True)
+                    staged.unlink(missing_ok=True)
+                except OSError:
+                    self.job.notice += "Temporary audio could not be removed."
+            current.reset(token)
+            if self.job:
+                self.job.done = True
+                self.job.error = error or ""
             with self.lock:
                 self.result = result
                 self.error = error
@@ -143,6 +202,8 @@ class ChirpController:
         with self.lock:
             return {
                 "state": self.state,
+                "progress": self.job.status() if self.job else None,
+                "retry": bool(self.failed),
                 "source": self.source,
                 "mode": self.mode,
                 "keyword": self.keyword,
