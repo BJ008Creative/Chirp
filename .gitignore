@@ -38,3 +38,11 @@ sherpa-onnx-kws-*.tar.bz2
 # Operating system metadata
 .DS_Store
 Thumbs.db
+
+# Local release outputs and installer tooling
+/apps/desktop/src-tauri/target/
+/apps/desktop/src-tauri/gen/
+/packaging/build/
+/packaging/dist/
+*-setup.exe
+*.msi
