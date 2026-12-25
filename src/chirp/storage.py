@@ -2,6 +2,8 @@ from pathlib import Path
 from datetime import datetime
 from uuid import uuid4
 from contextlib import closing
+import re
+import json
 import sqlite3
 import shutil
 
@@ -34,6 +36,16 @@ def initialize_storage():
             )
         """)
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS note_versions (
+                version INTEGER PRIMARY KEY, transcript_id TEXT NOT NULL,
+                kind TEXT NOT NULL, content TEXT NOT NULL
+            )
+        """)
+        conn.execute("""CREATE TABLE IF NOT EXISTS ai_metadata (
+            transcript_id TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,
+            PRIMARY KEY(transcript_id,kind))""")
+        conn.execute("CREATE INDEX IF NOT EXISTS note_lookup ON note_versions(transcript_id, kind, version)")
         conn.execute("""
             CREATE VIRTUAL TABLE IF NOT EXISTS transcript_search
             USING fts5(id UNINDEXED, title, raw_text, refined_text)
@@ -88,6 +100,12 @@ def save_transcript(raw_text, refined_text, source="microphone"):
             refined_text
         ))
 
+        from .ai import current
+        job = current.get()
+        if job:
+            conn.execute("INSERT INTO ai_metadata VALUES (?,?,?)",(
+                transcript_id,"source",json.dumps(dict(models=job.models,segments=job.segments,
+                                                         notice=job.notice,drafts=job.drafts))))
     return file_path
 
 
@@ -208,6 +226,48 @@ def edit_transcript(uid, text):
     return {"id": uid, "refined_text": text}
 
 
+def save_version(uid, kind, content, model=None):
+    initialize_storage()
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        result = conn.execute("""
+            INSERT INTO note_versions(transcript_id, kind, content)
+            SELECT id, ?, ? FROM transcripts WHERE id=?
+        """, (kind, content, uid))
+        if not result.rowcount:
+            raise KeyError(uid)
+        if model:
+            conn.execute("INSERT OR REPLACE INTO ai_metadata VALUES (?,?,?)",(uid,kind,json.dumps(model)))
+    return {"id": uid, "kind": kind, "content": content}
+
+
+# Older system recordings embedded segment offsets in titles and note bodies.
+_OFFSET = re.compile(r"\[\d{2,}:\d{2}:\d{2}\][ \t]*")
+
+
+def _with_versions(conn, rows):
+    notes = []
+    for row in rows:
+        versions = conn.execute("""
+            SELECT kind, content FROM note_versions WHERE transcript_id=?
+            AND version IN (SELECT max(version) FROM note_versions
+                            WHERE transcript_id=? GROUP BY kind)
+        """, (row["id"], row["id"]))
+        note = {**dict(row), "versions": dict(versions)}
+        note["metadata"] = {k:json.loads(v) for k,v in conn.execute(
+            "SELECT kind,data FROM ai_metadata WHERE transcript_id=?",(row["id"],))}
+        if note["source"] == "system_audio" and not note["metadata"].get("source"):
+            # Undo paragraph breaks introduced by the old segment formatter.
+            note["refined_text"] = re.sub(
+                r"\s+(?=\[\d{2,}:\d{2}:\d{2}\])", " ", note["refined_text"]
+            )
+            for field in ("title", "raw_text", "refined_text"):
+                note[field] = _OFFSET.sub("", note[field]).strip()
+            note["versions"] = {k: _OFFSET.sub("", v).strip()
+                                for k, v in note["versions"].items()}
+        notes.append(note)
+    return notes
+
+
 def delete_transcript(uid):
     if len(uid) != 32 or any(c not in "0123456789abcdef" for c in uid):
         raise ValueError("Invalid transcript ID")
@@ -217,6 +277,8 @@ def delete_transcript(uid):
         if not conn.execute("DELETE FROM transcripts WHERE id=?", (uid,)).rowcount:
             raise KeyError(uid)
         conn.execute("DELETE FROM transcript_search WHERE id=?", (uid,))
+        conn.execute("DELETE FROM ai_metadata WHERE transcript_id=?", (uid,))
+        conn.execute("DELETE FROM note_versions WHERE transcript_id=?", (uid,))
         if document.is_symlink():
             raise OSError("Unexpected transcript link")
         try:
@@ -243,7 +305,7 @@ def get_transcripts():
             ORDER BY created_at DESC
         """).fetchall()
 
-        return [dict(row) for row in rows]
+        return _with_versions(conn, rows)
 
 
 def search_transcripts(query):
@@ -266,4 +328,4 @@ def search_transcripts(query):
             ORDER BY rank
         """, (safe_query,)).fetchall()
 
-        return [dict(row) for row in rows]
+        return _with_versions(conn, rows)
