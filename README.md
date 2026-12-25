@@ -1,4 +1,13 @@
-# Chirp for Windows
+# Chirp
+
+## Download Chirp 0.1.0
+
+| Platform | Installer | How to install |
+| --- | --- | --- |
+| Windows x64 | [Download for Windows (.exe)](https://github.com/BJ008Creative/Chirp/releases/download/v0.1.0/Chirp_0.1.0_x64-setup.exe) | Run the installer. This build is unsigned. |
+| Linux · Ubuntu 24.04 amd64 (experimental) | [Download for Linux (.deb)](https://github.com/BJ008Creative/Chirp/releases/download/v0.1.0/Chirp_0.1.0_amd64.deb) | In the download folder, run `sudo apt install ./Chirp_0.1.0_amd64.deb`. |
+
+AI model weights are separate downloads. See the [Linux setup guide and source](https://github.com/BJ008Creative/Chirp/tree/linux#readme) for audio requirements, shortcuts and model setup. The instructions below cover Windows.
 
 ## Hybrid AI
 
@@ -54,7 +63,7 @@ Use PCM WAV and a matching UTF-8 .txt reference or a trans.txt manifest for WER.
 
 The existing three-dot menu sets the optional English stop phrase for **Start and save recording**. Leave it blank for manual stop. Keyword spotting uses the same 16 kHz mono float32 blocks as the WAV recorder. It runs on the CPU and makes no network requests during detection.
 
-## Install on Windows
+## Set up the Windows backend and offline stop phrases from source
 
 Run from the repository root in PowerShell. The first two commands need internet access on a fresh installation.
 
