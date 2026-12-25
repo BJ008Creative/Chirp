@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 export type Source = "microphone" | "system_audio";
 export type Status = {
+  progress?: import("./Models").Progress;
+  retry?: boolean;
   state: "idle" | "recording" | "processing";
   source: Source | null;
   mode: "dictation" | "transcription" | "recording" | null;
@@ -12,7 +14,18 @@ export type Status = {
 export type Recording = Pick<Note, "id" | "title" | "source" | "created_at"> & {
   keyword: string;
 };
+export type Variant = "refined" | "magic";
 export type Note = {
+  metadata?: {
+    source?: {
+      models: Record<string, string>;
+      drafts: string[];
+      notice: string;
+    };
+    magic?: string;
+    refined?: string;
+  };
+  versions: Partial<Record<Variant, string>>;
   id: string;
   title: string;
   created_at: string;
@@ -24,6 +37,14 @@ function request<T>(path: string, body: unknown = null, query = "") {
   return invoke<T>("api", { path, body, query });
 }
 export const api = {
+  generate: (id: string, kind: Variant, content: string) =>
+    request<{ content: string }>("/transcripts/generate", {
+      id,
+      kind,
+      content,
+    }),
+  saveVersion: (id: string, kind: Variant, content: string) =>
+    request("/transcripts/version", { id, kind, content }),
   health: () => request<{ status: string }>("/health"),
   status: () => request<Status>("/status"),
   start: (source: Source) =>

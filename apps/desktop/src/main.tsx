@@ -1,6 +1,9 @@
-import type { Recording } from "./api";
+import { savedStatus, liveStage, completionNotice } from "./modelStatus";
+import { Models, ProgressView, ai, pollJob, type Progress } from "./Models";
+import type { Recording, Variant } from "./api";
 import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import Markdown from "react-markdown";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
@@ -219,6 +222,109 @@ function TitleControl({
     </>
   );
 }
+const formats = [
+  ["pdf", "PDF"],
+  ["docx", "Word"],
+  ["txt", "Plain text"],
+  ["md", "Markdown"],
+] as const;
+
+function ExportMenu({
+  busy,
+  disabled,
+  onChoose,
+}: {
+  busy: boolean;
+  disabled: boolean;
+  onChoose: (format: string) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!menu.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  return (
+    <div
+      className="export-menu"
+      ref={menu}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const forward = e.key === "ArrowDown";
+          setOpen(true);
+          requestAnimationFrame(() => {
+            const items = Array.from(
+              menu.current?.querySelectorAll<HTMLButtonElement>(
+                ".export-list button",
+              ) ?? [],
+            );
+            const index = items.findIndex(
+              (item) => item === document.activeElement,
+            );
+            items[
+              index < 0
+                ? forward
+                  ? 0
+                  : items.length - 1
+                : (index + (forward ? 1 : -1) + items.length) % items.length
+            ]?.focus();
+          });
+        }
+      }}
+    >
+      <button
+        ref={trigger}
+        className="export-trigger"
+        aria-expanded={open}
+        disabled={busy || disabled}
+        onClick={() => setOpen(!open)}
+      >
+        {busy ? "Saving…" : "Export"}
+        <svg aria-hidden="true" width="13" height="8" viewBox="0 0 13 8">
+          <path
+            d="M1.5 1.5 6.5 6.5 11.5 1.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+      {open && (
+        <div className="export-list" role="group" aria-label="Export format">
+          {formats.map(([ext, label]) => (
+            <button
+              key={ext}
+              onClick={() => {
+                setOpen(false);
+                onChoose(ext);
+              }}
+            >
+              {label}
+              <span>.{ext}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Reader({
   note,
   back,
@@ -227,64 +333,228 @@ function Reader({
   saved,
 }: {
   drafts: Map<string, string>;
-  saved: (id: string, text: string) => void;
+  saved: (id: string, text: string, kind?: Variant, model?: string) => void;
   renamed: Rename;
   note: Note;
   back: () => void;
 }) {
-  const [raw, set] = useState(false),
-    [feedback, say] = useState("");
-  const [draft, edit] = useState(
-    () => drafts.get(note.id) ?? note.refined_text,
+  type View = "transcript" | "raw" | Variant;
+  const [view, select] = useState<View>("raw");
+  const [feedback, say] = useState("");
+  const [busy, setBusy] = useState<Variant | "saving" | null>(null);
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current++;
+    },
+    [],
   );
-  const [saving, wait] = useState(false);
-  const dirty = draft !== note.refined_text;
-  const content = raw ? note.raw_text : draft;
-  async function save() {
-    if (saving || !dirty || !draft.trim()) return;
-    wait(true);
+  const [, redraw] = useState(0);
+  const versions = note.versions ?? {};
+  const labels = {
+    transcript: "Earlier edit",
+    raw: "Raw Text",
+    refined: "Refined Text",
+    magic: "Magic Notes",
+  };
+  const raw = view === "raw";
+  const primary =
+    view === "transcript" || (view === "refined" && !versions.refined);
+  const key = primary ? note.id : note.id + ":" + view;
+  const refined = versions.refined ?? note.refined_text;
+  const source =
+    drafts.get(versions.refined ? note.id + ":refined" : note.id) ?? refined;
+  const base = {
+    raw: note.raw_text,
+    transcript: note.refined_text,
+    refined,
+    magic: versions.magic ?? "",
+  }[view];
+  const [confirmMagic, setConfirmMagic] = useState(false);
+  const [editingMagic, setEditingMagic] = useState(false);
+  const preview = view === "magic" && !editingMagic;
+  const earlierEdit =
+    versions.refined &&
+    note.refined_text.replace(/\s+/g, " ").trim() !==
+      note.raw_text.replace(/\s+/g, " ").trim() &&
+    note.refined_text !== refined;
+  const content = drafts.get(key) ?? base;
+  const dirty = content !== base;
+  const saving = busy === "saving";
+  const [progress, live] = useState<Progress>();
+  const handle = useRef("");
+  const [streamKind, stream] = useState<Variant>("magic");
+  async function generate(kind: Variant) {
+    if (kind === "magic" && versions.magic && !confirmMagic) {
+      setConfirmMagic(true);
+      return;
+    }
+    setConfirmMagic(false);
+    if (busy) return;
+    const token = ++generation.current;
+    handle.current = "";
+    setBusy(kind);
+    stream(kind);
+    live(undefined);
     say("");
     try {
-      const result = await api.editTranscript(note.id, draft);
-      if (drafts.get(note.id) === draft) drafts.delete(note.id);
-      saved(result.id, result.refined_text);
+      const { key } = await ai<{ key: string }>("start", {
+        id: note.id,
+        action: kind,
+        content: kind === "magic" ? source : note.raw_text,
+      });
+      handle.current = key;
+      while (generation.current === token) {
+        const job = await pollJob(key);
+        if (generation.current !== token) return;
+        if (!job.done) {
+          live(job);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          continue;
+        }
+        if (job.error) {
+          live(job);
+          return;
+        }
+        live(undefined);
+        saved(
+          note.id,
+          job.text,
+          kind,
+          job.models[kind === "magic" ? "magify" : "refinement"],
+        );
+        setEditingMagic(false);
+        select(kind);
+        say("Saved to transcript history");
+        return;
+      }
+    } catch {
+      say("Check AI Models or wait for the current task to finish.");
+    } finally {
+      if (token === generation.current) setBusy(null);
+    }
+  }
+  const info = note.metadata;
+  const model =
+    view === "magic"
+      ? info?.magic
+      : view === "refined"
+        ? (info?.refined ?? info?.source?.models.refinement)
+        : info?.source?.models.transcription;
+  const statusLine = savedStatus(view, model, info?.source?.notice);
+  async function save() {
+    if (busy || raw || !dirty || !content.trim()) return;
+    setBusy("saving");
+    say("");
+    try {
+      if (primary) {
+        const result = await api.editTranscript(note.id, content);
+        saved(note.id, result.refined_text);
+      } else {
+        await api.saveVersion(note.id, view, content);
+        saved(note.id, content, view);
+      }
+      drafts.delete(key);
+      if (view === "magic") setEditingMagic(false);
       say("Saved to transcript history");
     } catch {
-      say("Couldn’t save. Check the backend and the note’s Markdown file.");
+      say("Couldn’t save. Check the backend and retry.");
     } finally {
-      wait(false);
+      setBusy(null);
     }
   }
   const md =
     "# " +
     note.title +
     "\n\n" +
-    note.created_at +
-    "\n\n## Refined\n\n" +
-    draft +
-    "\n\n## Raw\n\n" +
-    note.raw_text;
-  return (
-    <article
-      className={
-        content.length > 300 || /(?:[^\n]*\n){5}/.test(content)
-          ? "note-editor expanded"
-          : "note-editor"
+    new Date(note.created_at).toLocaleDateString() +
+    "\n\n## " +
+    labels[view] +
+    "\n\n" +
+    content;
+  const [exporting, setExporting] = useState(false);
+  async function exportNote(format: string) {
+    if (!format || exporting) return;
+    setExporting(true);
+    say("");
+    try {
+      const { makeDocument } = await import("./export");
+      const file = await makeDocument(
+        format,
+        note.title,
+        content,
+        view === "magic",
+        md,
+      );
+      const name = note.title + " - " + labels[view];
+      if (!isTauri()) {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(file);
+        link.download = name + "." + format;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+        return;
       }
-    >
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(reader.error);
+        reader.onload = () => resolve(String(reader.result).split(",")[1]);
+        reader.readAsDataURL(file);
+      });
+      const done = await invoke<boolean>("export_note", { name, format, data });
+      say(done ? "Exported " + format.toUpperCase() : "");
+    } catch {
+      say("Export failed. Check the file extension and save location.");
+    } finally {
+      setExporting(false);
+    }
+  }
+  return (
+    <article className="note-editor">
       <div>
         {title(note)} <TitleControl note={note} renamed={renamed} />
       </div>
       <footer>
         <button onClick={back}>All notes ↓</button>
-        <button
-          onClick={() => {
-            set(!raw);
-            say("");
-          }}
-        >
-          {raw ? "Raw" : "Refined"} ⇄
-        </button>
+        <>
+          <button
+            className="magic-action"
+            title="Generate Magic Notes"
+            disabled={
+              !!busy || !source.trim() || drafts.has(note.id + ":magic")
+            }
+            onClick={() => generate("magic")}
+          >
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M3 18 15 6l3 3L6 21zM12 9l3 3M6 2v6M3 5h6M19 14v6M16 17h6M20 1v4M18 3h4" />
+            </svg>
+            {busy === "magic"
+              ? "Generating…"
+              : confirmMagic
+                ? "Replace Magic Notes?"
+                : "Magify"}
+          </button>
+          {confirmMagic && (
+            <button onClick={() => setConfirmMagic(false)}>Cancel</button>
+          )}
+        </>
+        {busy && !saving && (
+          <button
+            onClick={() => {
+              if (handle.current) void pollJob(handle.current, true);
+            }}
+          >
+            Cancel
+          </button>
+        )}
         <button
           onClick={() =>
             navigator.clipboard.writeText(content).then(
@@ -295,48 +565,131 @@ function Reader({
         >
           Copy
         </button>
-        <a
-          download={note.id + ".md"}
-          href={"data:text/markdown;charset=utf-8," + encodeURIComponent(md)}
-        >
-          Export Markdown
-        </a>
-      </footer>
-      <div className="note-body" data-text={content}>
-        <textarea
-          aria-label={raw ? "Original transcript" : "Edit note"}
-          value={content}
-          readOnly={raw || saving}
-          onChange={(e) => {
-            const value = e.target.value;
-            edit(value);
-            if (value === note.refined_text) drafts.delete(note.id);
-            else drafts.set(note.id, value);
-            say("");
-          }}
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-              e.preventDefault();
-              if (!raw) void save();
-            }
-          }}
+        <ExportMenu
+          busy={exporting}
+          disabled={!content.trim()}
+          onChoose={exportNote}
         />
+      </footer>
+      <div className="note-tabs" role="group" aria-label="Note views">
+        {(["raw", "refined", "magic", "transcript"] as const).map((item) => {
+          if (item === "transcript" && !earlierEdit) return null;
+          if (item === "magic" && !versions.magic) return null;
+          return (
+            <button
+              key={item}
+              aria-pressed={view === item}
+              onClick={() => {
+                select(item);
+                say("");
+              }}
+            >
+              {labels[item]}
+            </button>
+          );
+        })}
       </div>
+      <div className="ai-info">
+        {statusLine && <small className="result-label">{statusLine}</small>}
+        {view === "refined" && (
+          <button
+            disabled={!!busy || dirty}
+            onClick={() => generate("refined")}
+          >
+            Regenerate refined text
+          </button>
+        )}
+
+        {view === "refined" &&
+          !info?.refined &&
+          info?.source?.drafts.map((text, i) => (
+            <details key={i}>
+              <summary>Interrupted draft</summary>
+              <p>{text}</p>
+            </details>
+          ))}
+      </div>
+      {progress && (
+        <ProgressView
+          magic={streamKind === "magic"}
+          job={progress}
+          cancel={() => void pollJob(handle.current, true)}
+        />
+      )}
+      {view === "magic" && (
+        <button
+          className="magic-edit"
+          onClick={() => setEditingMagic(!editingMagic)}
+        >
+          {preview ? "Edit Magic Notes" : "Preview"}
+        </button>
+      )}
+      {preview ? (
+        <div className="magic-preview">
+          <Markdown
+            skipHtml
+            allowedElements={[
+              "h1",
+              "h2",
+              "h3",
+              "h4",
+              "h5",
+              "h6",
+              "p",
+              "ul",
+              "ol",
+              "li",
+              "strong",
+              "em",
+              "blockquote",
+              "pre",
+              "code",
+              "hr",
+            ]}
+            unwrapDisallowed
+          >
+            {content}
+          </Markdown>
+        </div>
+      ) : (
+        <div className="note-body" data-text={content}>
+          <textarea
+            aria-label={labels[view]}
+            value={content}
+            readOnly={raw || saving}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value === base) drafts.delete(key);
+              else drafts.set(key, value);
+              redraw((n) => n + 1);
+              say("");
+            }}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                e.preventDefault();
+                if (!raw) void save();
+              }
+            }}
+          />
+        </div>
+      )}
       <div className="note-actions">
         <small role="status">
           {feedback ||
             (raw
-              ? "Original transcript · read only"
-              : !draft.trim()
+              ? "Raw text · read only"
+              : !content.trim()
                 ? "Enter some note text"
                 : dirty
                   ? "Unsaved changes"
-                  : "")}
+                  : view === "refined" && content === note.raw_text
+                    ? "Same as raw text"
+                    : "")}
         </small>
-        {!raw && (
+        {!raw && (!preview || dirty) && (
           <button
             className="record"
-            disabled={saving || !dirty || !draft.trim()}
+            disabled={!!busy || !dirty || !content.trim()}
             onClick={save}
           >
             {saving ? "Saving…" : "Save"}
@@ -499,6 +852,7 @@ function DeleteItem({
 }
 
 function Library({
+  transcribe,
   showAll,
   generated,
   drafts,
@@ -506,6 +860,7 @@ function Library({
   revision,
   menuButton,
 }: {
+  transcribe?: (id: string) => void;
   page: number;
   showAll: () => void;
   generated: number;
@@ -584,15 +939,27 @@ function Library({
         .includes(keyword.trim().toLowerCase()),
   );
   const current = selected ?? rows[0];
-  function saved(id: string, text: string) {
+  function saved(id: string, text: string, kind?: Variant, model?: string) {
     const patch = (note: Note) =>
-      note.id === id ? { ...note, refined_text: text } : note;
+      note.id !== id
+        ? note
+        : kind
+          ? {
+              ...note,
+              metadata: model
+                ? { ...note.metadata, [kind]: model }
+                : note.metadata,
+              versions: { ...note.versions, [kind]: text },
+            }
+          : { ...note, refined_text: text };
     update((list) => list.map(patch));
     open((note) => (note ? patch(note) : current && patch(current)));
     reload((x) => x + 1);
   }
   function deleted(id: string) {
     drafts.delete(id);
+    drafts.delete(id + ":magic");
+    drafts.delete(id + ":refined");
     update((list) => list.filter((n) => n.id !== id));
     open((note) => (note?.id === id ? undefined : note));
     reload((x) => x + 1);
@@ -693,7 +1060,14 @@ function Library({
                 <TitleControl note={n} renamed={renamed} />
                 <DeleteItem note={n} onDeleted={deleted} />
                 <small>
-                  {n.source === "microphone" ? "Mic" : "System audio"}
+                  {
+                    {
+                      microphone: "Mic",
+                      system_audio: "System audio",
+                      import: "Imported audio",
+                      saved_recording: "Saved recording",
+                    }[n.source]
+                  }
                 </small>
               </div>
             ))}
@@ -737,6 +1111,29 @@ function Library({
                       {r.title}
                       {r.keyword ? " – (" + r.keyword + ")" : ""}
                     </span>
+                  </button>
+                  <button
+                    className="pencil transcribe"
+                    title="Transcribe recording"
+                    aria-label={"Transcribe " + r.title}
+                    disabled={!transcribe}
+                    onClick={() => {
+                      play("");
+                      transcribe?.(r.id);
+                    }}
+                  >
+                    <svg
+                      width="24"
+                      height="24"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 5h18M3 10h18M3 15h13M3 20h8" />
+                    </svg>
                   </button>
                   <TitleControl note={r} renamed={renamed} />
                   <DeleteItem
@@ -787,6 +1184,8 @@ function Library({
   );
 }
 function RecordingCard({
+  startError,
+  retry,
   warning,
   keyword,
   phase,
@@ -798,6 +1197,8 @@ function RecordingCard({
 }: {
   keyword: string;
   warning?: boolean;
+  startError?: string;
+  retry?: () => void;
   phase: "starting" | "recording" | "offline" | "failed";
   dismiss: () => void;
   source: Source;
@@ -841,8 +1242,13 @@ function RecordingCard({
           <div role="alert">
             {phase === "offline"
               ? "Check that the local backend is running on port 8765."
-              : "Check your audio device and try again."}
+              : startError || "Check your audio device and try again."}
           </div>
+          {retry && (
+            <button className="record" onClick={retry}>
+              Retry
+            </button>
+          )}
           <button className="record" onClick={dismiss}>
             Close
           </button>
@@ -875,6 +1281,7 @@ function App() {
   const drafts = useRef(new Map<string, string>());
   const [keyword, setKeyword] = useState("");
   const options = useRef<HTMLDialogElement>(null);
+  const [startError, setStartError] = useState("");
   const [attempt, setAttempt] = useState<Source>();
   const [prefs, save] = useState<typeof defaults>(
     () => JSON.parse(localStorage.chirp || "null") || defaults,
@@ -899,19 +1306,36 @@ function App() {
       previous.current = s;
       set(s);
       if (s.state !== "idle") setAttempt(undefined);
+      if (
+        before?.state === "recording" &&
+        s.state === "processing" &&
+        s.mode !== "recording" &&
+        document.getElementById("root")!.scrollTop < 100
+      )
+        requestAnimationFrame(() =>
+          document
+            .querySelector(".ai-live")
+            ?.scrollIntoView({ block: "center" }),
+        );
       if (before && before.state !== "idle" && s.state === "idle") {
+        if (importing.current) {
+          importing.current = false;
+          if (!s.error && s.result) jump("reader");
+        }
         if (!s.error && s.result && s.mode !== "recording") {
           markGenerated((count) => count + 1);
         }
         refresh((x) => x + 1);
         say(
-          s.error || !s.result
-            ? "Recording failed."
-            : s.mode === "recording"
-              ? "Recording saved!"
-              : s.source === "microphone"
-                ? "Copied to clipboard!"
-                : "Transcript saved!",
+          s.error ||
+            completionNotice(s.progress?.notice) ||
+            (!s.result
+              ? "Recording failed."
+              : s.mode === "recording"
+                ? "Recording saved!"
+                : s.source === "microphone"
+                  ? "Copied to clipboard!"
+                  : "Transcript saved!"),
         );
       }
     } catch {
@@ -922,15 +1346,46 @@ function App() {
     void poll();
     const t = setInterval(() => {
       if (!lock.current) void poll();
-    }, 900);
+    }, 450);
     return () => clearInterval(t);
   }, []);
+  const importing = useRef(false);
+  async function transcribe(id?: string) {
+    if (!status || status.state !== "idle" || lock.current) return;
+    lock.current = true;
+    sequence.current++;
+    wait(true);
+    say("");
+    try {
+      const started = id
+        ? await ai("saved-audio", { id })
+        : await invoke<boolean>("import_audio");
+      if (!started) return;
+      importing.current = true;
+      previous.current = {
+        ...status,
+        state: "processing",
+        mode: "transcription",
+      };
+      go(1);
+      await poll();
+      requestAnimationFrame(() =>
+        document.querySelector(".ai-live")?.scrollIntoView({ block: "center" }),
+      );
+    } catch (e) {
+      say(typeof e === "string" ? e : "Couldn’t open recording.");
+    } finally {
+      lock.current = false;
+      wait(false);
+    }
+  }
   async function toggle(
     source: Source,
     action: "start" | "stop" | "toggle" | "save" = "toggle",
   ) {
     if (lock.current) return;
     lock.current = true;
+    setStartError("");
     setAttempt(action === "start" || action === "save" ? source : undefined);
     wait(true);
     say("");
@@ -949,8 +1404,10 @@ function App() {
         previous.current = s;
         await api.stop();
       }
-    } catch {
-      say("Recording failed.");
+    } catch (error) {
+      const reason = typeof error === "string" ? error : "Recording failed.";
+      setStartError(reason);
+      say(action === "stop" ? "Recording failed." : reason);
     } finally {
       await poll();
       lock.current = false;
@@ -966,7 +1423,7 @@ function App() {
         ? "Listening..."
         : "Recording system audio..."
       : status.state === "processing"
-        ? "Processing..."
+        ? liveStage(status.progress?.stage || "Processing...")
         : notice || (status.error ? "Recording failed." : "");
   useEffect(() => {
     void desktop({ message: status ? message : "" });
@@ -1007,7 +1464,7 @@ function App() {
       if (e.key === "Escape") show(false);
       if (
         page !== 4 &&
-        window.scrollY < 100 &&
+        document.getElementById("root")!.scrollTop < 100 &&
         !menu &&
         e.key === "Enter" &&
         !e.repeat &&
@@ -1053,6 +1510,12 @@ function App() {
           keyword={status?.keyword ?? ""}
           warning={status?.keyword_warning}
           source={attempt}
+          startError={startError}
+          retry={
+            !busy && attempt === "system_audio"
+              ? () => void toggle("system_audio", "start")
+              : undefined
+          }
           phase={busy ? "starting" : status ? "failed" : "offline"}
           dismiss={() => setAttempt(undefined)}
           busy={busy}
@@ -1126,6 +1589,27 @@ function App() {
                 </div>
               </div>
             </section>
+            <button
+              className="upload-audio"
+              disabled={busy || status?.state !== "idle"}
+              onClick={() => void transcribe()}
+              title="Transcribe a file without saving another recording"
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 15V3m-5 5 5-5 5 5M4 14v6h16v-6" />
+              </svg>
+              Upload audio
+            </button>
             <dialog
               ref={options}
               className="recording-card"
@@ -1177,7 +1661,24 @@ function App() {
               ⌄
             </button>
           </main>
+          {status?.progress &&
+            (!status.progress.done || status.progress.error) && (
+              <article className="ai-live">
+                <ProgressView
+                  job={status.progress}
+                  cancel={() => void pollJob("audio", true)}
+                />
+              </article>
+            )}
+          {status?.retry && status.state === "idle" && (
+            <button className="record" onClick={() => void ai("retry")}>
+              Retry failed audio
+            </button>
+          )}
           <Library
+            transcribe={
+              !busy && status?.state === "idle" ? transcribe : undefined
+            }
             showAll={() => go(1)}
             generated={generated}
             drafts={drafts.current}
@@ -1203,6 +1704,7 @@ function App() {
 
           <article>
             Settings
+            <Models />
             {(["enabled", "tray", "large"] as const).map((k, i) => (
               <label key={k}>
                 <input

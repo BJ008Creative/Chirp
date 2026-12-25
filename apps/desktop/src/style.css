@@ -1,6 +1,12 @@
 * {
   box-sizing: border-box;
 }
+html,
+body {
+  height: 100%;
+  overflow: clip;
+  overscroll-behavior: none;
+}
 :root {
   --orange: #f87d38;
   --paper: #ffe05e;
@@ -34,6 +40,11 @@ button:disabled {
 }
 #root {
   container-type: inline-size;
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: none;
+  touch-action: pan-y;
+  scrollbar-width: none;
 }
 :root {
   --head: 112px;
@@ -72,6 +83,7 @@ header div {
 main {
   min-height: calc(100dvh - var(--head));
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   grid-template-rows: 1fr auto;
   padding: 30px 4% clamp(28px, 8vh, 76px);
@@ -266,35 +278,35 @@ p {
 .note-editor {
   display: flex;
   flex-direction: column;
-  padding-bottom: 20px;
-  border-radius: 16px;
+  padding: 20px clamp(16px, 2.8vw, 36px);
+  border-radius: 4px;
 }
-#reader:has(.expanded) {
-  margin-inline: 10% 2.5%;
+#reader {
+  margin-inline: clamp(48px, 9vw, 100px) 2%;
+  padding-block: 24px;
 }
-.note-editor.expanded {
-  padding-inline: clamp(14px, 3vw, 40px);
+#reader .hamburger {
+  width: clamp(22px, 5vw, 54px);
+  top: 44px;
 }
 .note-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   flex: 1 0 auto;
-  margin-top: 6px;
-  background: #fff9dd52;
-  border-radius: 12px;
+  margin-block: 12px;
 }
 .note-body textarea,
 .note-body::after {
   grid-area: 1 / 1;
   width: 100%;
   min-width: 0;
-  min-height: 130px;
+  min-height: max(240px, 43dvh);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding: 14px 16px;
+  padding: 0;
   box-sizing: border-box;
   font:
-    18px/1.6 "Segoe UI",
+    18px/1.75 "Segoe UI",
     sans-serif;
 }
 .note-body textarea {
@@ -315,7 +327,6 @@ p {
   }
 }
 .note-editor textarea:focus {
-  background: #fff9dd55;
   outline: none;
 }
 .note-actions {
@@ -486,7 +497,7 @@ input[type="search"] {
   margin-bottom: 12px;
   font-size: 17px;
 }
-body:has(dialog[open]) {
+#root:has(dialog[open]) {
   overflow: hidden;
 }
 .history-label {
@@ -621,7 +632,7 @@ body:has(dialog[open]) {
 @media (min-width: 691px) {
   section {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: min(92vw, 1160px);
+    width: min(100%, 1160px);
     gap: clamp(10px, 2vw, 24px);
   }
   section .record {
@@ -654,4 +665,313 @@ body:has(dialog[open]) {
 button.dots:hover {
   background: #ffe05e;
   text-decoration: none;
+}
+.note-tabs,
+.magic-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.note-tabs {
+  margin-bottom: 12px;
+  font-size: 18px;
+  border-bottom: 1px solid #ad51094d;
+}
+.note-tabs button {
+  padding: 5px 9px;
+  border-bottom: 3px solid transparent;
+}
+.note-tabs [aria-pressed="true"] {
+  border-color: #ac430e;
+  color: #76330e;
+}
+.magic-action svg {
+  color: #ac430e;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .magic-action:disabled svg {
+    animation: blink 1s ease-in-out infinite alternate;
+  }
+}
+.magic-edit {
+  align-self: flex-end;
+  font-size: 18px;
+  color: #76330e;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.magic-preview {
+  color: #36230f;
+  font:
+    18px/1.6 "Segoe UI",
+    sans-serif;
+  overflow-wrap: anywhere;
+  margin-block: 12px;
+  flex: 1;
+}
+.large .magic-preview {
+  font-size: 26px;
+}
+.magic-preview :is(h1, h2, h3, h4, h5, h6) {
+  text-align: left;
+  color: #562909;
+  font-weight: 700;
+  line-height: 1.25;
+  font-size: 1.15em;
+  margin: 1.35em 0 0.45em;
+}
+.magic-preview h1 {
+  font-size: 1.55em;
+}
+.magic-preview h2 {
+  font-size: 1.3em;
+}
+.magic-preview > :first-child {
+  margin-top: 0;
+}
+.magic-preview p {
+  font: inherit;
+  white-space: normal;
+  margin: 0 0 0.9em;
+}
+.magic-preview pre {
+  white-space: pre-wrap;
+}
+.magic-preview :is(ul, ol) {
+  padding-inline-start: 1.4em;
+}
+.note-body textarea,
+.note-body::after {
+  line-height: 1.55;
+}
+.export-menu {
+  position: relative;
+}
+.export-trigger {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-block: 6px;
+}
+.export-trigger[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.export-menu button:focus {
+  outline: none;
+}
+.export-menu button:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.export-list {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  top: calc(100% + 5px);
+  width: 176px;
+  padding: 5px;
+  background: var(--paper);
+  border: 2px solid var(--orange);
+  border-radius: 10px;
+  box-shadow:
+    0 4px 0 #c36a35,
+    0 8px 16px #75340c26;
+}
+.export-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+.export-list span {
+  color: #76330e;
+  font-size: 15px;
+}
+.export-list button:is(:hover, :focus-visible) {
+  background: var(--orange);
+  filter: none;
+  text-decoration: none;
+}
+.export-list button:is(:hover, :focus-visible) span {
+  color: #421d0a;
+}
+.models,
+.ai-info,
+.ai-progress {
+  font:
+    16px/1.45 "Segoe UI",
+    sans-serif;
+  color: #462505;
+  white-space: normal;
+}
+.model-settings {
+  margin: 12px 0;
+}
+.model-settings > summary {
+  font: 24px var(--font);
+  background: var(--orange);
+  padding: 8px 14px;
+  border-radius: 7px;
+}
+.models summary,
+.model-settings summary,
+.ai-progress summary {
+  cursor: pointer;
+}
+.models :is(h2, h3) {
+  font: 24px var(--font);
+  margin: 5px 0;
+}
+.models h2 {
+  font-size: 29px;
+}
+.models small,
+.ai-info small,
+.ai-progress small {
+  font:
+    15px/1.5 "Segoe UI",
+    sans-serif;
+  white-space: normal;
+  display: block;
+}
+.model-section,
+.ai-progress {
+  padding: 15px;
+  margin: 12px 0;
+  background: #fff1cf;
+  border-radius: 7px;
+}
+.models :is(button, input, select, textarea),
+.ai-progress button,
+.ai-info button {
+  padding: 6px 10px;
+  margin: 4px;
+  border-radius: 6px;
+  border: 0;
+  color: #40220d;
+  background: #ffda75;
+  font: 17px var(--font);
+  max-width: 100%;
+}
+.models :is(select, input, textarea) {
+  font:
+    16px "Segoe UI",
+    sans-serif;
+  background: white;
+}
+.models :is(textarea) {
+  width: 95%;
+  min-height: 80px;
+}
+.models label {
+  font:
+    16px "Segoe UI",
+    sans-serif;
+  white-space: normal;
+}
+.models button[aria-pressed="true"],
+.model-bar button,
+.ai-progress button,
+.ai-info button {
+  background: var(--orange);
+  color: #281407;
+}
+.model-bar {
+  position: sticky;
+  top: var(--head);
+  background: var(--paper);
+  z-index: 2;
+  padding-block: 5px;
+}
+.model-toggle,
+.model-actions,
+.ai-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ai-live {
+  margin: 12px auto;
+  width: 90%;
+  min-height: 0;
+}
+.ai-progress {
+  max-height: 42vh;
+  overflow: auto;
+}
+.ai-progress p {
+  white-space: pre-wrap;
+}
+.ai-info button {
+  margin-left: auto;
+}
+.saved-models {
+  background: #fff1cf;
+  padding: 12px 18px;
+  margin-top: 12px;
+  border-radius: 7px;
+}
+.saved-models > div {
+  display: grid;
+  grid-template-columns: minmax(120px, 30%) 1fr;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding-block: 7px;
+  border-top: 1px solid #f0cd8f;
+  overflow-wrap: anywhere;
+}
+.saved-models span {
+  font: 19px var(--font);
+}
+.saved-models small {
+  grid-column: 2;
+  color: #9a400d;
+}
+.chosen-model {
+  display: block;
+  margin-bottom: 6px;
+}
+.models .model-toggle button[aria-pressed="true"] {
+  background: #80360e;
+  color: #fff5c9;
+}
+.models .model-settings > summary {
+  font: 22px var(--font);
+}
+@media (max-width: 560px) {
+  .saved-models > div {
+    grid-template-columns: 1fr;
+  }
+  .saved-models small {
+    grid-column: 1;
+  }
+}
+
+main#home {
+  padding-bottom: max(54px, 8vh);
+}
+.upload-audio {
+  position: absolute;
+  bottom: 8px;
+  right: 4%;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: #74320c;
+  font-size: 18px;
+  padding: 5px;
+}
+.transcribe {
+  display: inline-grid;
+  place-items: center;
+}
+@media (max-width: 400px) {
+  .upload-audio {
+    font-size: 16px;
+    right: 1%;
+  }
 }
