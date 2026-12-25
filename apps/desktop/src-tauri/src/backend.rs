@@ -19,7 +19,9 @@ struct Owned {
 static BACKEND: Mutex<Option<Owned>> = Mutex::new(None);
 
 pub fn log(message: &str) {
-    if let Some(dir) = std::env::var_os("XDG_DATA_HOME").or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share").into_os_string())) {
+    if let Some(dir) = std::env::var_os("XDG_DATA_HOME").or_else(|| {
+        std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share").into_os_string())
+    }) {
         let dir = Path::new(&dir).join("Chirp").join("logs");
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut file) = OpenOptions::new()
@@ -34,7 +36,9 @@ pub fn log(message: &str) {
 
 pub fn alert(message: &str) {
     log(message);
-    let _ = Command::new("zenity").args(["--error", "--no-markup", "--title=Chirp", "--text", message]).status();
+    let _ = Command::new("zenity")
+        .args(["--error", "--no-markup", "--title=Chirp", "--text", message])
+        .status();
 }
 
 impl Owned {

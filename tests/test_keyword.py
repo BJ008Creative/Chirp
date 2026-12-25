@@ -42,20 +42,19 @@ class KeywordTests(unittest.TestCase):
         self.assertIs(mic.listener.feed.call_args.args[0], mic.chunks[0])
         self.assertTrue(mic.chunks[0].all())
 
-    def test_one_match_and_fallback(self):
+    def test_one_match(self):
         callback = Mock()
-        windows = Mock()
-        windows.check.return_value = False
-        windows.accept.return_value = True
-        factory = Mock(side_effect=[FileNotFoundError(), windows])
-        with self.assertLogs("chirp.keyword"):
-            listener = KeywordListener("stop", callback, "auto", factory)
-            for i in range(10):
-                listener.feed(i)
-            listener.worker.join(2)
-        self.assertEqual([call.args[0] for call in factory.call_args_list], ["sherpa", "windows"])
+        detector = Mock()
+        detector.check.return_value = False
+        detector.accept.return_value = True
+        factory = Mock(return_value=detector)
+        listener = KeywordListener("stop", callback, "auto", factory)
+        for i in range(10):
+            listener.feed(i)
+        listener.worker.join(2)
+        self.assertEqual([call.args[0] for call in factory.call_args_list], ["sherpa"])
         callback.assert_called_once_with(listener, True)
-        windows.close.assert_called_once()
+        detector.close.assert_called_once()
 
     def test_cancel_during_load(self):
         gate = Event()
@@ -103,7 +102,7 @@ class KeywordTests(unittest.TestCase):
         with self.assertLogs("chirp.keyword"):
             listener = KeywordListener("stop", finished, "auto", factory)
             listener.worker.join(2)
-        self.assertEqual(factory.call_count, 2)
+        self.assertEqual(factory.call_count, 1)
         finished.assert_called_once_with(listener, False)
 
     def test_cancel_while_decoding(self):

@@ -45,6 +45,30 @@ jobs:
           test -x staging/usr/bin/chirp
           dpkg-deb --root-owner-group -Zxz -z3 --build staging Chirp_0.1.0_amd64.deb
           sha256sum *.deb
+      - name: Verify installation, desktop launch and monitor audio
+        run: |
+          sudo apt-get install -y ./Chirp_0.1.0_amd64.deb pulseaudio xvfb xauth xdotool dbus-x11
+          pulseaudio --start
+          pactl load-module module-null-sink sink_name=chirptest
+          pactl set-default-sink chirptest
+          uv run --no-sync python -m unittest discover -s tests
+          uv run --no-sync python scripts/linux_smoke.py
+          xvfb-run -a dbus-run-session -- bash -ec '
+            chirp &
+            pid=$!
+            trap "kill $pid || true" EXIT
+            for attempt in {1..60}; do
+              kill -0 "$pid"
+              if curl -fs http://127.0.0.1:8765/health | grep -q running && xdotool search --onlyvisible --name "^Chirp$"; then
+                sleep 4
+                curl -fsS http://127.0.0.1:8765/health
+                exit 0
+              fi
+              sleep 1
+            done
+            cat ~/.local/share/Chirp/logs/desktop.log || true
+            exit 1
+          '
       - uses: actions/upload-artifact@v4
         with:
           name: chirp-ubuntu

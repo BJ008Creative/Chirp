@@ -1,8 +1,12 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{process::Command, path::PathBuf};
+use std::{path::PathBuf, process::Command};
 
 fn choose(args: &[&str]) -> Result<Option<PathBuf>, &'static str> {
-    let result = Command::new("zenity").arg("--file-selection").args(args).output().map_err(|_| "Cannot start Zenity")?;
+    let result = Command::new("zenity")
+        .arg("--file-selection")
+        .args(args)
+        .output()
+        .map_err(|_| "Cannot start Zenity")?;
     match result.status.code() {
         Some(1) => Ok(None),
         Some(0) => {
@@ -14,11 +18,7 @@ fn choose(args: &[&str]) -> Result<Option<PathBuf>, &'static str> {
 }
 
 #[tauri::command]
-pub async fn export_note(
-    name: String,
-    format: String,
-    data: String,
-) -> Result<bool, String> {
+pub async fn export_note(name: String, format: String, data: String) -> Result<bool, String> {
     let label = match format.as_str() {
         "txt" => "Plain text",
         "md" => "Markdown",
@@ -34,7 +34,15 @@ pub async fn export_note(
             .take(90)
             .collect();
         let suggested = format!("{}.{}", clean.trim_matches([' ', '.']), format);
-        let Some(path) = choose(&["--save", "--confirm-overwrite", &format!("--filename={suggested}"), &format!("--file-filter={label} | *.{format}")])? else { return Ok(false) };
+        let Some(path) = choose(&[
+            "--save",
+            "--confirm-overwrite",
+            &format!("--filename={suggested}"),
+            &format!("--file-filter={label} | *.{format}"),
+        ])?
+        else {
+            return Ok(false);
+        };
         if !path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case(&format))
@@ -51,7 +59,13 @@ pub async fn export_note(
 
 #[tauri::command]
 pub async fn import_audio() -> Result<bool, String> {
-    let Some(path) = tauri::async_runtime::spawn_blocking(|| choose(&["--title=Choose a recording"])).await.map_err(|_| "Import failed")?? else { return Ok(false) };
+    let Some(path) =
+        tauri::async_runtime::spawn_blocking(|| choose(&["--title=Choose a recording"]))
+            .await
+            .map_err(|_| "Import failed")??
+    else {
+        return Ok(false);
+    };
     if !crate::backend::alive() {
         return Err("Backend unavailable".into());
     }

@@ -127,7 +127,7 @@ function Brand({ open, toggle }: { open: boolean; toggle: () => void }) {
 const defaults = {
   keys: ["Ctrl+Shift+Space", "Ctrl+Shift+R", "Ctrl+Shift+J"],
   enabled: true,
-  tray: true,
+  tray: false,
   large: false,
 };
 const sources: Source[] = ["microphone", "system_audio"];
