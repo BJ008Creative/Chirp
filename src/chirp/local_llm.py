@@ -35,7 +35,7 @@ def models():
 
 
 def discover():
-    installed = bool(shutil.which("ollama") or (ROOT.parent/"Programs/Ollama/ollama.exe").exists())
+    installed = bool(shutil.which("ollama"))
     try:
         return dict(installed=True,running=True,models=models())
     except Exception:

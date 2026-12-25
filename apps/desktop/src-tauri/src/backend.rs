@@ -2,7 +2,6 @@ use std::{
     fs::OpenOptions,
     io::{BufRead, BufReader, Write},
     net::TcpListener,
-    os::windows::process::CommandExt,
     path::Path,
     process::{Child, Command, Stdio},
     sync::{
@@ -20,7 +19,7 @@ struct Owned {
 static BACKEND: Mutex<Option<Owned>> = Mutex::new(None);
 
 pub fn log(message: &str) {
-    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+    if let Some(dir) = std::env::var_os("XDG_DATA_HOME").or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share").into_os_string())) {
         let dir = Path::new(&dir).join("Chirp").join("logs");
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut file) = OpenOptions::new()
@@ -35,15 +34,7 @@ pub fn log(message: &str) {
 
 pub fn alert(message: &str) {
     log(message);
-    #[link(name = "user32")]
-    extern "system" {
-        fn MessageBoxW(hwnd: isize, text: *const u16, title: *const u16, flags: u32) -> i32;
-    }
-    let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
-    let title: Vec<u16> = "Chirp".encode_utf16().chain([0]).collect();
-    unsafe {
-        MessageBoxW(0, text.as_ptr(), title.as_ptr(), 0x10030);
-    }
+    let _ = Command::new("zenity").args(["--error", "--no-markup", "--title=Chirp", "--text", message]).status();
 }
 
 impl Owned {
@@ -104,7 +95,7 @@ pub fn alive() -> bool {
 }
 
 pub fn launch(dir: &Path) -> Result<(), String> {
-    let exe = dir.join("resources/backend/chirp-backend.exe");
+    let exe = dir.join("resources/backend/chirp-backend");
     if !exe.is_file() {
         return Err(format!("Missing {}. Reinstall Chirp.", exe.display()));
     }
@@ -114,7 +105,6 @@ pub fn launch(dir: &Path) -> Result<(), String> {
     let mut child = Command::new(&exe)
         .arg("--desktop")
         .current_dir(exe.parent().unwrap())
-        .creation_flags(0x08000000)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -142,7 +132,7 @@ pub fn launch(dir: &Path) -> Result<(), String> {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(45) {
             if let Ok(Some(code)) = owned.child.try_wait() {
-                return Err(format!("Backend exited ({code}). Check %LOCALAPPDATA%\\Chirp\\.env and the backend installation."));
+                return Err(format!("Backend exited ({code}). Check the Chirp configuration and the backend installation."));
             }
             if let Ok(response) = client.get("http://127.0.0.1:8765/health").send().await {
                 if let Ok(json) = response.json::<serde_json::Value>().await {

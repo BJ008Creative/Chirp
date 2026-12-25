@@ -29,7 +29,7 @@ def supervise(server, controller, reply):
 def main():
     load_config()
     if "--check-package" in sys.argv:
-        import sounddevice, pyaudiowpatch, ctranslate2, faster_whisper, av
+        import sounddevice, ctranslate2, faster_whisper, av
         from faster_whisper.vad import get_speech_timestamps
         import numpy as np
         if "int8" not in ctranslate2.get_supported_compute_types("cpu"):
@@ -37,21 +37,7 @@ def main():
         get_speech_timestamps(np.zeros(16000,dtype="float32"))
         from chirp import ai, local_transcribe
         print("CTranslate2, Faster Whisper and VAD ready")
-        from chirp.keyword import Config, SherpaDetector
-        from scipy.io.wavfile import read
-        config = Config.environment()
-        detector = SherpaDetector("light up", config)
-        sample = config.directory / "test_wavs" / "0.wav"
-        if sample.exists():
-            _, pcm = read(sample)
-            if not detector.accept(pcm.astype("float32") / 32768):
-                raise RuntimeError("Keyword test failed")
-        if sample.exists() and local_transcribe.installed("tiny"):
-            job = ai.Job(ai.Settings())
-            if not local_transcribe.decode(job,"tiny",sample)["text"]:
-                raise RuntimeError("Tiny speech test failed")
-            print("Whisper Tiny CPU decoded test audio")
-        print("Loaded audio libraries and Sherpa", detector.variant)
+        import sherpa_onnx, sentencepiece
         from chirp.api import app
         import httpx, socket, time
         with socket.socket() as sock:

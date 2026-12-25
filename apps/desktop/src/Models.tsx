@@ -494,7 +494,7 @@ export function Models() {
               ? "Local runtime available · Ollama"
               : d.ollama.installed
                 ? "Start Ollama, then refresh."
-                : "Install Ollama from https://ollama.com/download/windows, then refresh."}{" "}
+                : "Install Ollama from https://ollama.com/download/linux, then refresh."}{" "}
             · {d.whisper ? "Whisper CPU ready" : "Whisper runtime unavailable"}{" "}
             · {(d.free / 1e9).toFixed(1)} GB free
           </small>

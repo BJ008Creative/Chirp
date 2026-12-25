@@ -1,10 +1,20 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
-use windows_sys::Win32::UI::Controls::Dialogs::*;
+use std::{process::Command, path::PathBuf};
+
+fn choose(args: &[&str]) -> Result<Option<PathBuf>, &'static str> {
+    let result = Command::new("zenity").arg("--file-selection").args(args).output().map_err(|_| "Cannot start Zenity")?;
+    match result.status.code() {
+        Some(1) => Ok(None),
+        Some(0) => {
+            let path = std::str::from_utf8(&result.stdout).map_err(|_| "Invalid path")?;
+            Ok(Some(PathBuf::from(path.strip_suffix('\n').unwrap_or(path))))
+        }
+        _ => Err("File chooser failed"),
+    }
+}
 
 #[tauri::command]
 pub async fn export_note(
-    window: tauri::Window,
     name: String,
     format: String,
     data: String,
@@ -16,44 +26,15 @@ pub async fn export_note(
         "pdf" => "PDF document",
         _ => return Err("Unsupported format".into()),
     };
-    let owner = window.hwnd().map_err(|_| "Window unavailable")?.0 as isize;
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = STANDARD.decode(data).map_err(|_| "Invalid document")?;
-        let mut file = vec![0u16; 32768];
         let clean: String = name
             .chars()
             .filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c))
             .take(90)
             .collect();
         let suggested = format!("{}.{}", clean.trim_matches([' ', '.']), format);
-        for (out, ch) in file.iter_mut().zip(suggested.encode_utf16()) {
-            *out = ch;
-        }
-        let filter: Vec<u16> = format!("{label} (*.{format})\0*.{format}\0\0")
-            .encode_utf16()
-            .collect();
-        let ext: Vec<u16> = format!("{format}\0").encode_utf16().collect();
-        let mut dialog = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: owner as _,
-            lpstrFilter: filter.as_ptr(),
-            nFilterIndex: 1,
-            lpstrFile: file.as_mut_ptr(),
-            nMaxFile: file.len() as u32,
-            lpstrDefExt: ext.as_ptr(),
-            Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST,
-            ..Default::default()
-        };
-        // All UTF-16 buffers remain alive for the synchronous Windows dialog.
-        if unsafe { GetSaveFileNameW(&mut dialog) } == 0 {
-            return if unsafe { CommDlgExtendedError() } == 0 {
-                Ok(false)
-            } else {
-                Err("Cannot open Save As")
-            };
-        }
-        let end = file.iter().position(|c| *c == 0).ok_or("Invalid path")?;
-        let path = PathBuf::from(OsString::from_wide(&file[..end]));
+        let Some(path) = choose(&["--save", "--confirm-overwrite", &format!("--filename={suggested}"), &format!("--file-filter={label} | *.{format}")])? else { return Ok(false) };
         if !path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case(&format))
@@ -69,37 +50,8 @@ pub async fn export_note(
 }
 
 #[tauri::command]
-pub async fn import_audio(window: tauri::Window) -> Result<bool, String> {
-    let owner = window.hwnd().map_err(|_| "Window unavailable")?.0 as isize;
-    let path = tauri::async_runtime::spawn_blocking(move || {
-        let mut file = vec![0u16; 32768];
-        let filter: Vec<u16> =
-            "Audio recordings\0*.wav;*.mp3;*.m4a;*.flac;*.ogg;*.opus;*.aac;*.webm;*.wma;*.mp4\0\0"
-                .encode_utf16()
-                .collect();
-        let mut dialog = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: owner as _,
-            lpstrFilter: filter.as_ptr(),
-            lpstrFile: file.as_mut_ptr(),
-            nMaxFile: file.len() as u32,
-            Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
-            ..Default::default()
-        };
-        // Both buffers live for the duration of this synchronous picker.
-        if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
-            return if unsafe { CommDlgExtendedError() } == 0 {
-                Ok(None)
-            } else {
-                Err("Cannot open file picker")
-            };
-        }
-        let end = file.iter().position(|c| *c == 0).ok_or("Invalid file")?;
-        Ok(Some(PathBuf::from(OsString::from_wide(&file[..end]))))
-    })
-    .await
-    .map_err(|_| "File picker unavailable")??;
-    let Some(path) = path else { return Ok(false) };
+pub async fn import_audio() -> Result<bool, String> {
+    let Some(path) = tauri::async_runtime::spawn_blocking(|| choose(&["--title=Choose a recording"])).await.map_err(|_| "Import failed")?? else { return Ok(false) };
     if !crate::backend::alive() {
         return Err("Backend unavailable".into());
     }

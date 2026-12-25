@@ -13,7 +13,7 @@ DIGEST = "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a"
 
 
 def install():
-    base = Path(os.getenv("LOCALAPPDATA", Path.home() / ".cache"))
+    base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share")
     target = Path(os.getenv("CHIRP_KWS_MODEL", base / "Chirp" / "models" / NAME)).resolve()
     if target.is_relative_to(Path(__file__).resolve().parents[1]):
         raise ValueError("Choose a model directory outside the Git checkout")

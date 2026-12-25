@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-ROOT = Path(os.environ["LOCALAPPDATA"]) / "Chirp"
+ROOT = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "Chirp"
 PREFS = ROOT / "ai.json"
 VOICE = ["whisper-large-v3-turbo", "whisper-large-v3"]
 TEXT = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]

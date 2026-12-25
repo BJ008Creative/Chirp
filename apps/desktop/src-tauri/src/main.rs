@@ -1,11 +1,10 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod backend;
 mod export;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, Emitter, Manager};
 
-static HIDE: AtomicBool = AtomicBool::new(true);
+static HIDE: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
 async fn api(path: String, query: String, body: Value) -> Result<Value, String> {

@@ -35,7 +35,7 @@ class Config:
 
     @classmethod
     def environment(cls):
-        base = Path(os.getenv("LOCALAPPDATA", Path.home() / ".cache"))
+        base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share")
         return cls(
             Path(os.getenv("CHIRP_KWS_MODEL", base / "Chirp" / "models" / MODEL_NAME)),
             float(os.getenv("CHIRP_KWS_THRESHOLD", "0.25")),
@@ -157,7 +157,7 @@ class KeywordListener:
         matched = False
         try:
             config = Config.environment()
-            engines = ("sherpa", "windows") if self.engine == "auto" else (self.engine,)
+            engines = ("sherpa",) if self.engine == "auto" else (self.engine,)
             for engine in engines:
                 if self.cancelled.is_set() or self.overflow.is_set():
                     break

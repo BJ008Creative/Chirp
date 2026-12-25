@@ -1,0 +1,52 @@
+name: Linux desktop
+on:
+  push:
+    branches: [linux]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libportaudio2 libsndfile1 pulseaudio-utils
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          cache-on-failure: true
+      - run: |
+          uv sync --locked --extra kws --python 3.12
+          uv run --no-sync pyinstaller --noconfirm chirp-backend.spec
+          dist/chirp-backend/chirp-backend --check-package
+          mkdir -p apps/desktop/src-tauri/resources/backend
+          cp -aL dist/chirp-backend/. apps/desktop/src-tauri/resources/backend/
+      - working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run tauri -- build --bundles deb
+      - run: |
+          dpkg-deb -R apps/desktop/src-tauri/target/release/bundle/deb/*.deb staging
+          backend=$(find staging/usr -name chirp-backend -type f)
+          chmod +x "$backend"
+          "$backend" --check-package
+          test -x staging/usr/bin/chirp
+          dpkg-deb --root-owner-group -Zxz -z3 --build staging Chirp_0.1.0_amd64.deb
+          sha256sum *.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chirp-ubuntu
+          path: Chirp_0.1.0_amd64.deb
+          compression-level: 0
